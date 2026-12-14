@@ -11,11 +11,21 @@ NETGEN = netgen
 OPENLANE = openlane
 NETLIST_FILE = ../schematic/spice/$(TOP_LAYOUT).spice
 
-.PHONY: klayout_test klayout_lvs klayout_drc magic_test magic_extract magic_extract_manual magic_drc magic_lvs \
+.PHONY: drc lvs lvs_netlist drc_view lvs_view \
+        klayout_test klayout_lvs klayout_drc magic_test magic_extract magic_extract_manual magic_drc magic_lvs \
         netgen_lvs full_verification debug clean help
 
 help:
 	@echo "Available targets:"
+	@echo "  drc                - DRC on cell $(CELL) of layout/$(TOP_LAYOUT).gds: KLayout deck, Magic DRC and"
+	@echo "                       antenna checks (KLayout: poly, licon, contacts; Magic: li1, metals), one report"
+	@echo "  lvs                - Netlist schematics/$(TOP_SCHEMATIC).sch and run KLayout LVS against cell $(CELL)"
+	@echo "  lvs_netlist        - Only regenerate the LVS netlist from schematics/$(TOP_SCHEMATIC).sch"
+	@echo "  drc_view           - Open the layout in KLayout with the DRC results"
+	@echo "  lvs_view           - Open the layout in KLayout with the LVS results"
+	@echo "  (add CELL=<cell> to check a sub-cell of the GDS on its own; LVS then uses"
+	@echo "   schematics/<cell>.sch unless TOP_SCHEMATIC=<name> is given too)"
+	@echo "  (the targets below are from the original template and expect a Magic .mag layout)"
 	@echo "  magic_test         - Run Magic DRC and LVS"
 	@echo "  magic_extract      - Extract netlist from Magic layout"
 	@echo "  magic_drc          - Run Magic DRC check"
@@ -27,6 +37,144 @@ help:
 	@echo "  full_verification  - Run complete verification suite"
 	@echo "  clean              - Clean all verification files"
 	@echo "  help               - Show this help message"
+
+# DRC / LVS on cell $(CELL) of the GDS layout (layout/$(TOP_LAYOUT).gds)
+#
+# Uses the PDK's own rule decks in $(PDK_ROOT)/$(PDK)/libs.tech/klayout. Reports
+# go to ./reports/, named after the cell, and open in KLayout with
+# `make drc_view` / `make lvs_view`.
+#
+# DRC runs the KLayout deck (sky130A_mr.drc), which covers only part of the
+# sky130 rules, then Magic with its full rule set (magic_drc.tcl, using the
+# PDK's sky130A.tech), and the antenna checks: poly, licon and the contacts
+# (mcon to via4) by KLayout (check_cell.py, with antenna=), li1 and met1 to met5
+# by Magic's antenna check (magic_antenna.tcl, with the antenna rules of
+# sky130A.tech; drc_merge.py leaves out its contact results, as Magic miscounts
+# the cuts). Magic adds e.g. the latch-up tap
+# distance and the contact, poly and implant rules; KLayout checks the GDS file
+# as written (off-grid coordinates, angles), which Magic reads onto its own
+# grid. Magic gets the cell flattened by KLayout (check_cell.py writes it, with
+# flat=), because it reads the layers of each cell of a GDS file on their own:
+# an n-well drawn in a parent cell would be missing in the cells placed under
+# it. drc_merge.py combines the results (categories klayout.*, magic.* and
+# antenna.*). GDS=<file> checks another GDS file; the Tools > DRC menu entry
+# passes a temporary copy of the layout in memory that way.
+#
+# Both check the cell $(CELL) and everything placed in it, so the GDS may hold
+# other top cells (check_cell.py names them). DRC passes the cell to the deck as
+# top_cell; LVS runs the deck through lvs_cell.lvs, which loads the cell first.
+# CELL is TOP_LAYOUT unless set on the command line, e.g. `make lvs CELL=nchain`
+# to check a sub-cell on its own. For such a cell the compared schematic is the
+# one named the same (schematics/$(CELL).sch), unless TOP_SCHEMATIC is set on
+# the command line too.
+#
+# The LVS netlist is regenerated from the schematic on every run: xschem writes
+# the netlist, then xschem2lvs.py converts it into the form the LVS deck reads.
+# Its top subcircuit is named $(CELL), so the schematic can have any name.
+#
+# RES_DL=<um> adds a length offset to every poly resistor in the LVS netlist, for
+# when KLayout's extracted resistor length differs from the schematic L.
+#
+# LVS_SUB (config.mk) is the schematic's ground net; the deck names the extracted
+# substrate after it.
+#
+# The decks are sky130A's: ASAP7 (OSNAP7) has no KLayout DRC/LVS decks yet.
+LVS_SUB      ?= VSS
+CELL         ?= $(TOP_LAYOUT)
+ifneq ($(CELL),$(TOP_LAYOUT))
+ifneq ($(origin TOP_SCHEMATIC),command line)
+TOP_SCHEMATIC := $(CELL)
+endif
+endif
+CHECK_PDK     = test "$(PDK)" = sky130A || { echo "KLayout DRC/LVS is set up for sky130A only, not PDK=$(PDK)"; exit 1; }
+XSCHEM        = xschem
+KLAYOUT_DECKS = $(PDK_ROOT)/$(PDK)/libs.tech/klayout
+GDS           = $(abspath ../../layout/$(TOP_LAYOUT).gds)
+SCHEMATIC     = $(abspath ../../schematics/$(TOP_SCHEMATIC).sch)
+REPORTS       = $(CURDIR)/reports
+DRC_REPORT    = $(REPORTS)/$(CELL)_drc.lyrdb
+DRC_KLAYOUT   = $(REPORTS)/$(CELL)_drc_klayout.lyrdb
+DRC_MAGIC     = $(REPORTS)/$(CELL)_drc_magic.txt
+DRC_ANTENNA   = $(REPORTS)/$(CELL)_drc_antenna.txt
+DRC_ANT_KLAYOUT = $(REPORTS)/$(CELL)_drc_antenna_klayout.txt
+DRC_FLAT      = $(REPORTS)/$(CELL)_drc_flat.gds
+MAGICRC       = $(PDK_ROOT)/$(PDK)/libs.tech/magic/$(PDK).magicrc
+LVS_REPORT    = $(REPORTS)/$(CELL)_lvs.lvsdb
+LVS_NETLIST   = $(REPORTS)/$(CELL)_lvs.spice
+RES_DL       ?= 0
+CHECK_CELL    = $(KLAYOUT) -b -r check_cell.py -rd gds="$(GDS)" -rd cell="$(CELL)"
+
+drc:
+	@$(CHECK_PDK)
+	@test -f "$(GDS)" || { echo "Layout not found: $(GDS)"; exit 1; }
+	@mkdir -p $(REPORTS)
+	@rm -f "$(DRC_REPORT)" "$(DRC_KLAYOUT)" "$(DRC_MAGIC)" "$(DRC_ANTENNA)" "$(DRC_ANT_KLAYOUT)" "$(DRC_FLAT)"
+	@$(CHECK_CELL) -rd antenna="$(DRC_ANT_KLAYOUT)" -rd flat="$(DRC_FLAT)"
+	@echo "Running KLayout DRC on cell $(CELL) of $(GDS) ..."
+	@$(KLAYOUT) -b -r $(KLAYOUT_DECKS)/drc/sky130A_mr.drc \
+		-rd input="$(GDS)" -rd top_cell="$(CELL)" -rd report="$(DRC_KLAYOUT)" \
+		-rd feol=true -rd beol=true -rd offgrid=true \
+		> $(REPORTS)/$(CELL)_drc.log 2>&1 \
+		|| { echo "KLayout DRC run failed, see $(REPORTS)/$(CELL)_drc.log"; exit 1; }
+	@echo "Running Magic DRC on cell $(CELL) ..."
+	@cd $(REPORTS) && GDS="$(DRC_FLAT)" CELL="$(CELL)" OUT="$(DRC_MAGIC)" \
+		$(MAGIC) -dnull -noconsole -rcfile $(MAGICRC) $(CURDIR)/magic_drc.tcl \
+		< /dev/null > $(REPORTS)/$(CELL)_drc_magic.log 2>&1 && test -f "$(DRC_MAGIC)" \
+		|| { echo "Magic DRC run failed, see $(REPORTS)/$(CELL)_drc_magic.log"; exit 1; }
+	@echo "Running Magic antenna check on cell $(CELL) ..."
+	@cd $(REPORTS) && GDS="$(DRC_FLAT)" CELL="$(CELL)" OUT="$(DRC_ANTENNA)" \
+		$(MAGIC) -dnull -noconsole -rcfile $(MAGICRC) $(CURDIR)/magic_antenna.tcl \
+		< /dev/null > $(REPORTS)/$(CELL)_drc_antenna.log 2>&1 && test -f "$(DRC_ANTENNA)" \
+		|| { echo "Magic antenna check failed, see $(REPORTS)/$(CELL)_drc_antenna.log"; exit 1; }
+	@$(KLAYOUT) -b -r drc_merge.py -rd klayout="$(DRC_KLAYOUT)" -rd magic="$(DRC_MAGIC)" \
+		-rd antenna_klayout="$(DRC_ANT_KLAYOUT)" -rd antenna="$(DRC_ANTENNA)" -rd out="$(DRC_REPORT)"
+	@rm -f "$(DRC_KLAYOUT)" "$(DRC_MAGIC)" "$(DRC_ANTENNA)" "$(DRC_ANT_KLAYOUT)" "$(DRC_FLAT)"
+	@python3 drc_summary.py "$(DRC_REPORT)"
+
+lvs_netlist:
+	@$(CHECK_PDK)
+	@test -f "$(SCHEMATIC)" || { echo "Schematic not found: $(SCHEMATIC)"; \
+		echo "Name the schematic to compare with TOP_SCHEMATIC=<name> (config.mk or the command line)."; exit 1; }
+	@mkdir -p $(REPORTS)
+	@cd ../schematic && $(XSCHEM) --rcfile xschemrc -q -x -n -o $(REPORTS) -s "$(SCHEMATIC)" \
+		> $(REPORTS)/xschem_netlist.log 2>&1 \
+		|| { echo "xschem netlisting failed, see $(REPORTS)/xschem_netlist.log"; exit 1; }
+	@python3 xschem2lvs.py $(REPORTS)/$(TOP_SCHEMATIC).spice "$(LVS_NETLIST)" \
+		--top "$(CELL)" --res-dl $(RES_DL)
+
+lvs: lvs_netlist
+	@test -f "$(GDS)" || { echo "Layout not found: $(GDS)"; exit 1; }
+	@$(CHECK_CELL)
+	@echo "Running KLayout LVS: cell $(CELL) of $(GDS) vs schematics/$(TOP_SCHEMATIC).sch ..."
+	@rm -f "$(LVS_REPORT)"
+	@$(KLAYOUT) -b -r lvs_cell.lvs -rd lvs_deck=$(KLAYOUT_DECKS)/lvs/sky130.lvs \
+		-rd input="$(GDS)" -rd top_cell="$(CELL)" \
+		-rd schematic="$(LVS_NETLIST)" -rd report="$(LVS_REPORT)" \
+		-rd target_netlist="$(REPORTS)/$(CELL)_extracted.cir" -rd lvs_sub=$(LVS_SUB) \
+		> $(REPORTS)/$(CELL)_lvs.log 2>&1; \
+	rc=$$?; \
+	if [ -f "$(LVS_REPORT)" ]; then \
+		$(KLAYOUT) -b -r lvs_summary.py -rd path="$(LVS_REPORT)"; \
+	else \
+		echo "LVS did not finish, see $(REPORTS)/$(CELL)_lvs.log:"; \
+		grep -m 3 "ERROR" $(REPORTS)/$(CELL)_lvs.log; \
+	fi; \
+	exit $$rc
+
+# The view targets start KLayout with the project's Tools > DRC / Tools > LVS
+# menu entries too (klayout/drc/project_drc.lydrc, klayout/lvs/project_lvs*.lylvs,
+# whose code is in lvs_menu.rb).
+KLAYOUT_GUI = KLAYOUT_PATH="$$KLAYOUT_PATH:$(CURDIR)/klayout" $(KLAYOUT) \
+	-rd validation_dir=$(CURDIR) -rd top_layout=$(TOP_LAYOUT) \
+	-rd top_schematic=$(TOP_SCHEMATIC) -rd lvs_sub=$(LVS_SUB)
+
+drc_view:
+	@test -f "$(DRC_REPORT)" || { echo "No DRC report yet, run make drc first"; exit 1; }
+	$(KLAYOUT_GUI) -e "$(GDS)" -m "$(DRC_REPORT)"
+
+lvs_view:
+	@test -f "$(LVS_REPORT)" || { echo "No LVS report yet, run make lvs first"; exit 1; }
+	$(KLAYOUT_GUI) -e "$(GDS)" -mn "$(LVS_REPORT)"
 
 # Magic-based verification flow
 magic_extract:

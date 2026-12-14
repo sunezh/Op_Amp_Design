@@ -2,9 +2,9 @@ VERSION 5.7 ;
   NOWIREEXTENSIONATPIN ON ;
   DIVIDERCHAR "/" ;
   BUSBITCHARS "[]" ;
-MACRO Op_Amp_Design
+MACRO tt_um_sunezh_op_amp
   CLASS BLOCK ;
-  FOREIGN Op_Amp_Design ;
+  FOREIGN tt_um_sunezh_op_amp ;
   ORIGIN 0.000 0.000 ;
   SIZE 161.000 BY 225.760 ;
   PIN clk
@@ -431,6 +431,6 @@ MACRO Op_Amp_Design
         RECT 4.000 5.000 6.000 220.760 ;
     END
   END VGND
-END Op_Amp_Design
+END tt_um_sunezh_op_amp
 END LIBRARY
 

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<klayout-macro>
+ <description>Project DRC: sky130, KLayout deck + Magic</description>
+ <version/>
+ <category>drc</category>
+ <prolog/>
+ <epilog/>
+ <doc/>
+ <autorun>false</autorun>
+ <autorun-early>false</autorun-early>
+ <shortcut/>
+ <show-in-menu>true</show-in-menu>
+ <group-name>drc_scripts</group-name>
+ <menu-path>tools_menu.drc.end</menu-path>
+ <interpreter>dsl</interpreter>
+ <dsl-interpreter-name>drc-dsl-xml</dsl-interpreter-name>
+ <text>
+# Full sky130 DRC on the layout open in KLayout (Tools > DRC menu).
+#
+# Runs `make drc` on the cell shown in the current view: the PDK's KLayout deck
+# (sky130A_mr.drc, all rule groups on), then Magic with its full sky130 rule set
+# and Magic's antenna check, merged into one report. Unsaved edits are included:
+# the layout in memory is written to a temporary GDS file, which `make drc`
+# checks instead of layout/(TOP_LAYOUT).gds. The report is saved as
+# build/validation/reports/(cell)_drc.lyrdb and opens in the Marker Browser, with
+# the categories klayout.*, magic.* and antenna.*. Same steps and files as
+# `make drc CELL=...`.
+#
+# Menu entry comes from build/validation/klayout being on KLAYOUT_PATH, which
+# `make layout` (build/layout) and `make drc_view` / `make lvs_view` set up.
+#
+# Local variables are prefixed prj_ because this script runs inside the DRC
+# engine, where a local with the same name as a DRC method would hide it.
+require "fileutils"
+require "open3"
+require "tmpdir"
+
+prj_cv = RBA::CellView::active
+raise "Open a layout first" unless prj_cv.is_valid?
+
+prj_cell = prj_cv.cell_name
+if prj_cell =~ /[\s$]/
+  raise "Can't pass cell #{prj_cell} to make: its name has a space or a $ " \
+        "(KLayout's mark for a PCell variant). Choose the cell that places it."
+end
+
+prj_vdir = $validation_dir
+if prj_vdir.nil?
+  raise "Save the layout first" if prj_cv.filename.to_s.empty?
+  prj_vdir = File.expand_path("../build/validation", File.dirname(prj_cv.filename))
+end
+prj_report = File.join(prj_vdir, "reports", prj_cell + "_drc.lyrdb")
+FileUtils.rm_f(prj_report)
+
+prj_out = ""
+Dir.mktmpdir("project_drc") do |prj_tmp|
+  prj_gds = File.join(prj_tmp, prj_cell + ".gds")
+  prj_cv.layout.write(prj_gds)
+  prj_out, _ = Open3.capture2e("make", "-C", prj_vdir, "--no-print-directory",
+                               "drc", "CELL=#{prj_cell}", "GDS=#{prj_gds}")
+end
+puts prj_out
+
+# make exits 1 when there are violations, so the report is what tells a finished
+# run from a failed one.
+raise "make drc failed:\n\n" + prj_out.lines.last(8).join unless File.exist?(prj_report)
+
+prj_view = RBA::LayoutView::current
+(prj_view.num_rdbs - 1).downto(0) do |i|
+  prj_view.remove_rdb(i) if prj_view.rdb(i).filename == prj_report
+end
+prj_rdb = RBA::ReportDatabase.new("")
+prj_rdb.load(prj_report)
+prj_view.show_rdb(prj_view.add_rdb(prj_rdb), prj_cv.index)
+</text>
+</klayout-macro>

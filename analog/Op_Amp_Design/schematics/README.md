@@ -14,23 +14,24 @@ Measured results, with before/after and corner tables, are in [`../PERFORMANCE.m
 | `tb_cmrr.sch` | Common-mode gain, CMRR |
 | `tb_input_impedance.sch` | Input impedance (unity-gain buffer) |
 | `tb_output_impedance.sch` | Output impedance (unity-gain buffer) |
-| `Op_Amp_Design.sch` | Top level (empty for now) |
 
 ## Specs
 
-Supply is VDD = 1.8 V. Specs are checked at VCM = 0.9 V, tt corner, 27 °C, with C_L = 5 pF.
-5 pF is the Tiny Tapeout limit for the analog pin path (< 5 pF, < 500 Ω).
+Supply is VDD = 1.8 V. Specs are checked at VCM = 0.9 V, tt corner, 27 °C.
+The testbenches have no load capacitor. Phase margin is checked separately with C_L = 5 pF, the Tiny Tapeout limit for the analog pin path (< 5 pF, < 500 Ω).
+
+Results below come from the testbenches in this folder, except the mismatch figure, which comes from a separate Monte Carlo run.
 
 | Spec | Target | Result |
 |---|---|---|
-| DC gain | ≥ 20 dB | 74 dB |
-| Input offset | ≤ 5 mV | 0.05 mV nominal; σ = 1.18 mV across mismatch (worst of 300 Monte Carlo runs: 3.96 mV) |
-| CMRR | ≥ 40 dB | 76 dB |
+| DC gain | ≥ 20 dB | 74.4 dB |
+| Input offset | ≤ 5 mV | 0.035 mV nominal; σ = 1.18 mV across mismatch (worst of 300 Monte Carlo runs: 3.96 mV) |
+| CMRR | ≥ 40 dB | 76.6 dB |
 | Input impedance | ≥ 1 MΩ | 1.2 GΩ at 1 kHz |
-| Output impedance | ≤ 1 kΩ | 7.6 Ω at 1 kHz (closed loop) |
+| Output impedance | ≤ 1 kΩ | 7.7 Ω at 1 kHz (closed loop) |
 | Power | ≤ 5 mW | 0.35 mW |
 | 3 dB bandwidth | — | 2.8 kHz |
-| GBW | — | 14.4 MHz |
+| GBW | — | 15.1 MHz (0 dB crossing with no load; 14.4 MHz as gain × 3 dB bandwidth) |
 
 The UWASIC layout notes also ask for phase margin > 45° (75° at 5 pF) and mirror error < 5 % (M8/M6 = 8.12 against a designed 8, which is +1.5 %).
 
@@ -232,8 +233,8 @@ How the DC feedback works: the 1 TH inductor is a short at DC, so the loop holds
 
 Notes:
 
-- **tb_dc's sweep step is too coarse.** At this gain, the 0.1 mV step moves the output about 0.5 V per point, so the peak-derivative gain reads about 1 dB low: 73.2 dB, against 74.4 dB with `dc VDIFF -2m 2m 1u`.
-- **tb_cmrr hard-codes the differential gain** (currently `73.23732`). Update it whenever the sizing changes.
+- **tb_dc sweeps VDIFF from −2 mV to +2 mV in 1 µV steps** (`dc VDIFF -2m 2m 1u`). The step has to be fine because the gain is high. The old 0.1 mV step moved the output about 0.5 V per point and read the gain about 1 dB low (73.2 dB instead of 74.4 dB).
+- **tb_cmrr hard-codes the differential gain from tb_dc** (currently `74.35635`). Re-run tb_dc and update this number whenever the sizing changes.
 - **Not covered by the testbenches** yet: the load capacitor, phase margin, Monte Carlo and corners. Those numbers come from separate scratch decks and are recorded in `PERFORMANCE.md`.
 
 ## Known limitations
