@@ -16,7 +16,10 @@
 #    its top subcircuit after the layout cell.
 # 2. Runs the PDK's deck (sky130.lvs, found on KLAYOUT_PATH) on that cell of the
 #    layout in memory (unsaved edits included), with LVS_SUB from config.mk
-#    (passed in as -rd lvs_sub; VSS if missing) as the substrate net.
+#    (passed in as -rd lvs_sub; VSS if missing) as the substrate net, and with
+#    the pin-name check of lvs_pins.rb (shared with make lvs): each pin of the
+#    schematic's top subcircuit is paired with the layout net of the same name,
+#    and a pin with no such net stops the run with an error.
 # The report is saved as build/validation/reports/(cell)_lvs.lvsdb and opens in
 # the Netlist Browser.
 #
@@ -79,6 +82,9 @@ if prj_make
   define_singleton_method(:exit) { |*args| nil }
 
   begin
+    prj_pin_cell = prj_cell
+    prj_pins_file = File.join(prj_vdir, "lvs_pins.rb")
+    instance_eval(File.read(prj_pins_file), prj_pins_file)
     instance_eval(File.read(prj_deck), prj_deck)
   ensure
     $schematic, $report, $target_netlist, $lvs_sub = prj_saved

@@ -19,7 +19,8 @@ help:
 	@echo "Available targets:"
 	@echo "  drc                - DRC on cell $(CELL) of layout/$(TOP_LAYOUT).gds: KLayout deck, Magic DRC and"
 	@echo "                       antenna checks (KLayout: poly, licon, contacts; Magic: li1, metals), one report"
-	@echo "  lvs                - Netlist schematics/$(TOP_SCHEMATIC).sch and run KLayout LVS against cell $(CELL)"
+	@echo "  lvs                - Netlist schematics/$(TOP_SCHEMATIC).sch and run KLayout LVS against cell $(CELL),"
+	@echo "                       with the schematic's pins paired with the layout's labels by name"
 	@echo "  lvs_netlist        - Only regenerate the LVS netlist from schematics/$(TOP_SCHEMATIC).sch"
 	@echo "  drc_view           - Open the layout in KLayout with the DRC results"
 	@echo "  lvs_view           - Open the layout in KLayout with the LVS results"
@@ -71,6 +72,13 @@ help:
 # The LVS netlist is regenerated from the schematic on every run: xschem writes
 # the netlist, then xschem2lvs.py converts it into the form the LVS deck reads.
 # Its top subcircuit is named $(CELL), so the schematic can have any name.
+# xschem writes its own netlist check (e.g. undriven nets, overlapped instances)
+# into reports/xschem_netlist.log; anything it found is printed, and LVS goes on.
+# After some errors xschem exits with 10: only other non-zero exit codes stop.
+#
+# lvs_cell.lvs (and the Tools > LVS menu entries) pair each pin of the schematic's
+# top subcircuit with the layout net of the same name (lvs_pins.rb): a pin label
+# on the wrong net is a mismatch, and a pin with no label stops LVS.
 #
 # RES_DL=<um> adds a length offset to every poly resistor in the LVS netlist, for
 # when KLayout's extracted resistor length differs from the schematic L.
@@ -137,8 +145,15 @@ lvs_netlist:
 		echo "Name the schematic to compare with TOP_SCHEMATIC=<name> (config.mk or the command line)."; exit 1; }
 	@mkdir -p $(REPORTS)
 	@cd ../schematic && $(XSCHEM) --rcfile xschemrc -q -x -n -o $(REPORTS) -s "$(SCHEMATIC)" \
-		> $(REPORTS)/xschem_netlist.log 2>&1 \
-		|| { echo "xschem netlisting failed, see $(REPORTS)/xschem_netlist.log"; exit 1; }
+		-l $(REPORTS)/xschem_netlist.log --tcl 'set show_infowindow_after_netlist always'; \
+	rc=$$?; \
+	if [ $$rc -ne 0 ] && [ $$rc -ne 10 ]; then \
+		echo "xschem netlisting failed (exit code $$rc), see $(REPORTS)/xschem_netlist.log"; exit 1; \
+	fi; \
+	if grep -q -E "^(Error|Warning):" $(REPORTS)/xschem_netlist.log; then \
+		echo "xschem's netlist check found these (LVS goes on, with the netlist as written):"; \
+		grep -E "^(Error|Warning):" $(REPORTS)/xschem_netlist.log | sed 's/^/  /'; \
+	fi
 	@python3 xschem2lvs.py $(REPORTS)/$(TOP_SCHEMATIC).spice "$(LVS_NETLIST)" \
 		--top "$(CELL)" --res-dl $(RES_DL)
 
@@ -154,10 +169,15 @@ lvs: lvs_netlist
 		> $(REPORTS)/$(CELL)_lvs.log 2>&1; \
 	rc=$$?; \
 	if [ -f "$(LVS_REPORT)" ]; then \
+		grep -h "^Pin check:" $(REPORTS)/$(CELL)_lvs.log; \
 		$(KLAYOUT) -b -r lvs_summary.py -rd path="$(LVS_REPORT)"; \
 	else \
 		echo "LVS did not finish, see $(REPORTS)/$(CELL)_lvs.log:"; \
-		grep -m 3 "ERROR" $(REPORTS)/$(CELL)_lvs.log; \
+		if grep -q "ERROR.*Pin check:" $(REPORTS)/$(CELL)_lvs.log; then \
+			grep -m 1 -o "Pin check:.*" $(REPORTS)/$(CELL)_lvs.log | sed 's/ in Executable::execute$$//'; \
+		else \
+			grep -m 3 "ERROR" $(REPORTS)/$(CELL)_lvs.log; \
+		fi; \
 	fi; \
 	exit $$rc
 

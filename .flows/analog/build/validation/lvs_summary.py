@@ -1,7 +1,9 @@
 # Print a short summary of a KLayout LVS report (.lvsdb): whether layout and
 # schematic match, device counts on each side, and any nets, pins or devices
 # that did not pair up. For the full picture open the report in the KLayout
-# Netlist Browser (make lvs_view).
+# Netlist Browser (make lvs_view). When the top circuit doesn't match and the
+# schematic gives it pins, it adds that a pin label on the wrong net shows up as
+# unmatched devices or nets: lvs_pins.rb pairs those pins with the layout by name.
 #
 # usage: klayout -b -r lvs_summary.py -rd path=<report.lvsdb>
 import collections
@@ -36,6 +38,9 @@ def label(obj, kind):
     return f"{obj.expanded_name()} [{obj.device_class().name}]"
 
 
+# The layout's top circuit, whose pins lvs_pins.rb paired with the schematic's by name.
+top = next(iter(db.netlist().each_circuit_top_down()), None)
+
 all_ok = True
 for cp in xref.each_circuit_pair():
     lay, sch = cp.first(), cp.second()
@@ -61,6 +66,10 @@ for cp in xref.each_circuit_pair():
                 print(f"    layout {label(p.first(), kind):30s} schematic {label(p.second(), kind)}")
             if len(bad) > 15:
                 print(f"    ... {len(bad) - 15} more (see make lvs_view)")
+    if not ok and top is not None and lay is not None and lay.name == top.name \
+            and sch is not None and sch.pin_count() > 0:
+        print("  The pins are paired by name (Pin check), so a pin label on the wrong net shows up")
+        print("  as unmatched devices or nets, not as an unmatched pin.")
 
 print("LVS RESULT:", "MATCH" if all_ok and xref.circuit_count() > 0 else "MISMATCH")
 

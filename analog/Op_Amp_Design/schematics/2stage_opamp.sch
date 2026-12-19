@@ -5,7 +5,7 @@ V {}
 S {}
 E {}
 T {Note: Some of the lap_pin.sym are hidden (net1, net2, ..., net 5)} -340 320 0 0 0.4 0.4 {}
-T {Dummies} -840 -400 0 0 0.4 0.4 {}
+T {Dummy Devices} -840 -400 0 0 0.4 0.4 {}
 N -120 -130 -120 -30 {lab=net1}
 N 100 -130 100 -30 {lab=net2}
 N -80 -160 60 -160 {lab=net1}
